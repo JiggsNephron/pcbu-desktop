@@ -2,6 +2,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 
+#include "shell/Shell.h"
 #include "storage/LoggingSystem.h"
 
 int main(int argc, char *argv[]) {
@@ -12,22 +13,28 @@ int main(int argc, char *argv[]) {
   qputenv("QT_QUICK_CONTROLS_MATERIAL_ACCENT", QByteArray("Teal"));
   LoggingSystem::Init("desktop");
 
-  QGuiApplication app(argc, argv);
-  QGuiApplication::setWindowIcon(QIcon(":/res/icons/icon.png"));
+  int result{};
+  {
+    QGuiApplication app(argc, argv);
+#ifndef APPLE
+    QGuiApplication::setWindowIcon(QIcon(":/res/icons/icon.png"));
+#endif
 
-  auto url = QUrl("qrc:/ui/MainWindow.qml");
-  QQmlApplicationEngine engine{};
-  QObject::connect(
-      &engine, &QQmlApplicationEngine::objectCreated, &app,
-      [url](QObject *obj, const QUrl &objUrl) {
-        if(!obj && url == objUrl) {
-          QCoreApplication::exit(-1);
-        }
-      },
-      Qt::QueuedConnection);
-  engine.load(url);
+    auto url = QUrl("qrc:/ui/MainWindow.qml");
+    QQmlApplicationEngine engine{};
+    QObject::connect(
+        &engine, &QQmlApplicationEngine::objectCreated, &app,
+        [url](QObject *obj, const QUrl &objUrl) {
+          if(!obj && url == objUrl) {
+            QCoreApplication::exit(-1);
+          }
+        },
+        Qt::QueuedConnection);
+    engine.load(url);
 
-  auto result = QGuiApplication::exec();
+    result = QGuiApplication::exec();
+  }
+  Shell::Destroy();
   LoggingSystem::Destroy();
   return result;
 }

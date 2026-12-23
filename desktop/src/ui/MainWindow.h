@@ -1,6 +1,8 @@
 #ifndef PCBU_DESKTOP_MAINWINDOW_H
 #define PCBU_DESKTOP_MAINWINDOW_H
 
+#include <thread>
+
 #include <QObject>
 #include <QQmlApplicationEngine>
 #include <QVariantMap>
@@ -20,7 +22,10 @@ public:
   Q_INVOKABLE QVariantMap GetDeviceTcpAddresses(const QString &pairingId);
   Q_INVOKABLE bool SetDeviceTcpAddresses(const QString &pairingId, const QString &primaryIpAddress, const QString &secondaryIpAddress);
 
-  Q_INVOKABLE bool PerformStartupChecks(QObject *viewLoader, QObject *window);
+  Q_INVOKABLE bool NeedsAccessibility();
+  Q_INVOKABLE void RequestAccessibility();
+
+  Q_INVOKABLE void PerformStartupChecks(QObject *window);
 
 public slots:
   void Show(QObject *viewLoader);

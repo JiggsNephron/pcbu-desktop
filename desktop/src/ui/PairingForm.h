@@ -3,11 +3,20 @@
 
 #include <QtQmlIntegration>
 #include <stack>
+#include <thread>
 
-#include "connection/pairing/UDPPairingBroadcaster.h"
-#include "connection/pairing/PairingServer.h"
+#include "pairing/PairingSession.h"
 
-enum class PairingStep { USER_PASSWORD_SELECT, METHOD_TYPE_SELECT, METHOD_SELECT, BLUETOOTH_DEVICE_SELECT, BLUETOOTH_PAIRING, QR_SCAN, NONE };
+enum class PairingStep {
+  USER_PASSWORD_SELECT,
+  DEVICE_TYPE_SELECT,
+  METHOD_TYPE_SELECT,
+  METHOD_SELECT,
+  BLUETOOTH_DEVICE_SELECT,
+  BLUETOOTH_PAIRING,
+  QR_SCAN,
+  NONE
+};
 
 struct PairingAssistantModel {
   Q_GADGET
@@ -15,6 +24,7 @@ public:
   QString userName{};
   QString password{};
   bool isManualUserName{};
+  QString deviceType{};
   QString pairingMethodType{};
   QString pairingMethod{};
   QString bluetoothAddress{};
@@ -22,6 +32,7 @@ public:
   Q_PROPERTY(QString userName MEMBER userName)
   Q_PROPERTY(QString password MEMBER password)
   Q_PROPERTY(bool isManualUserName MEMBER isManualUserName)
+  Q_PROPERTY(QString deviceType MEMBER deviceType)
   Q_PROPERTY(QString pairingMethodType MEMBER pairingMethodType)
   Q_PROPERTY(QString pairingMethod MEMBER pairingMethod)
   Q_PROPERTY(QString bluetoothAddress MEMBER bluetoothAddress)
@@ -50,29 +61,35 @@ public:
   Q_INVOKABLE QUrl GetQRImage();
   Q_INVOKABLE QString GetPairingCode();
   Q_INVOKABLE bool HasBluetooth();
+  Q_INVOKABLE void SetSkipPasswordCheck(bool skip);
 
 public slots:
+  void OnPairingSuccess(QObject *viewLoader, QObject *window);
+  void OnPairingError(QObject *viewLoader, QObject *window, const QString &error);
+
   void OnBackClicked(QObject *viewLoader, QObject *window);
   void OnNextClicked(QObject *viewLoader, QObject *window);
+
   void Show(QObject *viewLoader, QObject *window);
 
 private:
   PairingStep GetNextStep();
   void UpdateStepForm(QObject *viewLoader, QObject *window);
-  std::string BuildPairingPayload();
+
+  void ReportPairingSuccess(QObject *viewLoader, QObject *window);
+  void ReportPairingError(QObject *viewLoader, QObject *window, const std::string &error);
 
   PairingStep m_CurrentStep{};
   std::stack<PairingStep> m_StepStack{};
 
-  std::string m_EncKey{};
-  std::string m_ServerId{};
   PairingAssistantModel m_PairingData{};
+  bool m_SkipPasswordCheck{};
 
   bool m_IsBluetoothScanRunning{};
   std::thread m_BluetoothScanThread{};
   std::thread m_BluetoothPairThread{};
-  std::unique_ptr<PairingServer> m_PairingServer = nullptr;
-  std::unique_ptr<UDPPairingBroadcaster> m_DiscoveryBeacon = nullptr;
+
+  PairingSession m_Session{};
 };
 
 #endif // PCBU_DESKTOP_PAIRINGFORM_H

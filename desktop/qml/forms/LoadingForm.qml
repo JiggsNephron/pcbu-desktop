@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-import PCBioUnlock
+import PulseUnlock
 import 'qrc:/ui/base'
 
 Form {
@@ -44,7 +44,10 @@ Form {
                 Layout.alignment: Qt.AlignRight
                 text: "Ok"
                 enabled: false
-                onClicked: MainWindow.Show(viewLoader)
+                onClicked: {
+                    MainWindow.Show(viewLoader);
+                    window.checkMacAgentPermissions();
+                }
             }
         }
     }

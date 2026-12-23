@@ -41,53 +41,14 @@ qt_policy(SET QTP0004 NEW)
 if(WIN32)
     add_compile_definitions(WINDOWS _WIN32_WINNT=0x0A00)
     set(PLATFORM_SRC
-            src/installer/WinFirewallHelper.cpp
-            src/installer/WinFirewallHelper.h
-            src/installer/ServiceInstaller.Win.cpp
             src/winres.rc)
-
-    if(TARGET_ARCH STREQUAL "x64")
-        set(PLATFORM_RES res/resources_win_x64.qrc)
-    elseif(TARGET_ARCH STREQUAL "arm64")
-        set(PLATFORM_RES res/resources_win_arm64.qrc)
-    else()
-        message(FATAL_ERROR "Undefined resources for ${TARGET_ARCH} on WINDOWS.")
-    endif()
 elseif(APPLE)
     add_compile_definitions(APPLE)
-    set(PLATFORM_SRC
-            src/installer/PAMHelper.cpp
-            src/installer/PAMHelper.h
-            src/installer/ServiceInstaller.Mac.cpp
-            res/icons/icons.icns
-    )
-    set(MACOSX_BUNDLE_ICON_FILE icons.icns)
-    set_source_files_properties(res/icons/icons.icns PROPERTIES
-            MACOSX_PACKAGE_LOCATION "Resources")
-
-    if(TARGET_ARCH STREQUAL "arm64")
-        set(PLATFORM_RES res/resources_mac_arm64.qrc)
-    else()
-        message(FATAL_ERROR "Undefined resources for ${TARGET_ARCH} on APPLE.")
-    endif()
 elseif(UNIX)
     add_compile_definitions(LINUX)
-    set(PLATFORM_SRC
-            src/installer/PAMHelper.cpp
-            src/installer/PAMHelper.h
-            src/installer/ServiceInstaller.Linux.cpp
-    )
-
-    if(TARGET_ARCH STREQUAL "x64")
-        set(PLATFORM_RES res/resources_linux_x64.qrc)
-    elseif(TARGET_ARCH STREQUAL "arm64")
-        set(PLATFORM_RES res/resources_linux_arm64.qrc)
-    else()
-        message(FATAL_ERROR "Undefined resources for ${TARGET_ARCH} on LINUX.")
-    endif()
 endif()
 
-include_directories(src src/ui src/ui/helpers src/ui/models ../deps)
+include_directories(src src/ui src/ui/helpers src/ui/models)
 set(QML_FILES
         qml/MainWindow.qml
         qml/AboutWindow.qml
@@ -119,9 +80,15 @@ set(UI_SRC_FILES
         src/ui/UpdaterWindow.h
         src/ui/UnlockTestWindow.cpp
         src/ui/UnlockTestWindow.h
+        src/ui/SshServersWindow.cpp
+        src/ui/SshServersWindow.h
 
         src/ui/models/DevicesTableModel.cpp
         src/ui/models/DevicesTableModel.h
+        src/ui/models/SshServersTableModel.cpp
+        src/ui/models/SshServersTableModel.h
+        src/ui/models/SshDeviceListModel.cpp
+        src/ui/models/SshDeviceListModel.h
         src/ui/models/UserListModel.cpp
         src/ui/models/UserListModel.h
         src/ui/models/NetworkListModel.cpp
@@ -130,21 +97,14 @@ set(UI_SRC_FILES
         src/ui/helpers/I18nWrapper.h
 )
 qt_add_executable(pcbu_desktop
-        ../deps/qrcodegen.cpp
         qml/resources.qrc
         res/resources.qrc
-        ${PLATFORM_RES}
 
         src/main.cpp
-        src/installer/ServiceInstaller.h
-        src/utils/QRUtils.cpp
-        src/utils/QRUtils.h
-        src/utils/ResourceHelper.cpp
-        src/utils/ResourceHelper.h
         ${PLATFORM_SRC}
 )
 qt_add_qml_module(pcbu_desktop
-        URI PCBioUnlock
+        URI PulseUnlock
         VERSION 1.0
         QML_FILES
         ${QML_FILES}
@@ -157,13 +117,45 @@ target_link_libraries(pcbu_desktop PRIVATE
         Qt::Gui
         Qt::Quick
         Qt::QuickControls2
-        pcbu_common
+        pcbu_common_desktop
 )
+
+add_custom_command(TARGET pcbu_desktop POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy
+            $<TARGET_FILE:pcbu_elevator>
+            $<TARGET_FILE_DIR:pcbu_desktop>
+    COMMENT "Copying elevator..."
+)
+set_property(TARGET pcbu_desktop APPEND PROPERTY LINK_DEPENDS $<TARGET_FILE:pcbu_elevator>)
+
+if(PCBU_BUILD_CLI AND NOT WIN32)
+    add_custom_command(TARGET pcbu_desktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy
+                $<TARGET_FILE:pcbu_cli>
+                $<TARGET_FILE_DIR:pcbu_desktop>
+        COMMENT "Copying CLI..."
+    )
+    set_property(TARGET pcbu_desktop APPEND PROPERTY LINK_DEPENDS $<TARGET_FILE:pcbu_cli>)
+endif()
+
+if(APPLE)
+    include(MacAppIcon)
+    add_mac_app_icon(pcbu_desktop)
+    add_custom_command(TARGET pcbu_desktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_BUNDLE_CONTENT_DIR:pcbu_desktop>/Library/PulseUnlockAgent.app
+        COMMAND ditto $<TARGET_BUNDLE_DIR:PulseUnlockAgent> $<TARGET_BUNDLE_CONTENT_DIR:pcbu_desktop>/Library/PulseUnlockAgent.app
+        COMMENT "Copying lock screen agent..."
+    )
+    set_property(TARGET pcbu_desktop APPEND PROPERTY LINK_DEPENDS $<TARGET_FILE:PulseUnlockAgent>)
+endif()
 
 set_target_properties(pcbu_desktop PROPERTIES
         WIN32_EXECUTABLE TRUE
         MACOSX_BUNDLE TRUE
-        MACOSX_BUNDLE_GUI_IDENTIFIER com.meisapps.PCBioUnlock
+        MACOSX_BUNDLE_BUNDLE_NAME PulseUnlock
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.meisapps.PulseUnlock
+        MACOSX_BUNDLE_SHORT_VERSION_STRING ${CMAKE_PROJECT_VERSION}
+        MACOSX_BUNDLE_BUNDLE_VERSION ${CMAKE_PROJECT_VERSION}
         MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/pkg/mac/Info.plist
 )
 install(TARGETS pcbu_desktop
@@ -173,6 +165,7 @@ install(TARGETS pcbu_desktop
 )
 
 if(WIN32)
+    add_version_resource(pcbu_desktop "PulseUnlock")
     add_custom_command(TARGET pcbu_desktop POST_BUILD
             COMMAND Qt6::windeployqt
             --dir "$<TARGET_FILE_DIR:pcbu_desktop>"

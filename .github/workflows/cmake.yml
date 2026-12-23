@@ -30,13 +30,38 @@ jobs:
           cache: "true"
           cache-key-prefix: "qt-x64"
 
-      - name: vcpkg build x64
-        uses: johnwason/vcpkg-action@v8
+      - name: Checkout vcpkg
+        uses: actions/checkout@v7
         with:
-          pkgs: openssl
-          triplet: x64-windows-static
-          token: ${{github.token}}
-          cache-key: "vcpkg-x64"
+          repository: microsoft/vcpkg
+          path: vcpkg
+          fetch-depth: 1
+
+      - name: Resolve vcpkg revision
+        id: vcpkg-rev
+        shell: bash
+        run: echo "sha=$(git -C vcpkg rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache vcpkg binaries x64
+        uses: actions/cache@v4
+        with:
+          path: ${{runner.temp}}/vcpkg_cache
+          key: "${{runner.os}}-x64-vcpkg-${{steps.vcpkg-rev.outputs.sha}}-${{hashFiles('cmake/vcpkg-triplets/*.cmake')}}-openssl"
+          restore-keys: "${{runner.os}}-x64-vcpkg-"
+
+      - name: Bootstrap vcpkg
+        shell: cmd
+        working-directory: vcpkg
+        run: bootstrap-vcpkg.bat
+
+      - name: vcpkg build x64
+        shell: bash
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{runner.temp}}/vcpkg_cache
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          ./vcpkg/vcpkg.exe install --overlay-triplets=cmake/vcpkg-triplets --triplet x64-windows-static openssl
+          ./vcpkg/vcpkg.exe install --overlay-triplets=cmake/vcpkg-triplets --triplet x64-windows-static-md openssl
 
       - name: Build x64
         run: bash -c "cd pkg && chmod +x build-desktop.sh && ARCH=x64 QT_BASE_DIR=C:/Qt/${{env.QT_VERSION}} ./build-desktop.sh"
@@ -47,7 +72,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            pkg/build/PCBioUnlock-Setup-x64.exe
+            pkg/build/PulseUnlock-Setup-x64.exe
 
   build-windows-arm64:
     runs-on: windows-11-vs2026-arm
@@ -98,13 +123,38 @@ jobs:
           cache: "true"
           cache-key-prefix: "qt-arm64"
 
-      - name: vcpkg build arm64
-        uses: johnwason/vcpkg-action@v8
+      - name: Checkout vcpkg
+        uses: actions/checkout@v7
         with:
-          pkgs: openssl
-          triplet: arm64-windows-static
-          token: ${{github.token}}
-          cache-key: "vcpkg-arm64"
+          repository: microsoft/vcpkg
+          path: vcpkg
+          fetch-depth: 1
+
+      - name: Resolve vcpkg revision
+        id: vcpkg-rev
+        shell: bash
+        run: echo "sha=$(git -C vcpkg rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache vcpkg binaries arm64
+        uses: actions/cache@v4
+        with:
+          path: ${{runner.temp}}/vcpkg_cache
+          key: "${{runner.os}}-arm64-vcpkg-${{steps.vcpkg-rev.outputs.sha}}-${{hashFiles('cmake/vcpkg-triplets/*.cmake')}}-openssl"
+          restore-keys: "${{runner.os}}-arm64-vcpkg-"
+
+      - name: Bootstrap vcpkg
+        shell: cmd
+        working-directory: vcpkg
+        run: bootstrap-vcpkg.bat
+
+      - name: vcpkg build arm64
+        shell: bash
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{runner.temp}}/vcpkg_cache
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          ./vcpkg/vcpkg.exe install --overlay-triplets=cmake/vcpkg-triplets --triplet arm64-windows-static openssl
+          ./vcpkg/vcpkg.exe install --overlay-triplets=cmake/vcpkg-triplets --triplet arm64-windows-static-md openssl
 
       - name: Build arm64
         run: bash -c "cd pkg && rm -Rf ./build/ && ARCH=arm64 QT_BASE_DIR=C:/Qt/${{env.QT_VERSION}} ./build-desktop.sh"
@@ -115,7 +165,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            pkg/build/PCBioUnlock-Setup-arm64.exe
+            pkg/build/PulseUnlock-Setup-arm64.exe
 
   build-linux-x64:
     runs-on: ubuntu-24.04
@@ -131,7 +181,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            pkg/build/PCBioUnlock-x64.AppImage
+            pkg/build/PulseUnlock-x64.AppImage
 
   build-linux-arm64:
     runs-on: ubuntu-24.04-arm
@@ -147,7 +197,39 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            pkg/build/PCBioUnlock-arm64.AppImage
+            pkg/build/PulseUnlock-arm64.AppImage
+
+  build-linux-cli-x64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build docker
+        run: bash -c "cd ${{github.workspace}}/pkg/linux && chmod +x docker-build.sh && ARCH=x64 TARGET=cli ./docker-build.sh"
+
+      - name: Upload
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            pkg/build/PulseUnlock-CLI-x64.tar.gz
+
+  build-linux-cli-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Build docker
+        run: bash -c "cd ${{github.workspace}}/pkg/linux && chmod +x docker-build.sh && ARCH=arm64 TARGET=cli ./docker-build.sh"
+
+      - name: Upload
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            pkg/build/PulseUnlock-CLI-arm64.tar.gz
 
   build-mac-arm64:
     runs-on: macos-latest
@@ -168,11 +250,74 @@ jobs:
           arch: "clang_64"
           cache: "true"
 
+      - name: Checkout vcpkg
+        uses: actions/checkout@v7
+        with:
+          repository: microsoft/vcpkg
+          path: vcpkg
+          fetch-depth: 1
+
+      - name: Resolve vcpkg revision
+        id: vcpkg-rev
+        run: echo "sha=$(git -C vcpkg rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache vcpkg binaries arm64
+        uses: actions/cache@v4
+        with:
+          path: ${{runner.temp}}/vcpkg_cache
+          key: "${{runner.os}}-arm64-vcpkg-${{steps.vcpkg-rev.outputs.sha}}-${{hashFiles('cmake/vcpkg-triplets/*.cmake')}}-openssl"
+          restore-keys: "${{runner.os}}-arm64-vcpkg-"
+
+      - name: Bootstrap vcpkg
+        working-directory: vcpkg
+        run: ./bootstrap-vcpkg.sh -disableMetrics
+
+      - name: vcpkg build arm64
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{runner.temp}}/vcpkg_cache
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          ./vcpkg/vcpkg install --overlay-triplets=cmake/vcpkg-triplets --triplet arm64-osx-static openssl
+
+      - name: Import signing certificate
+        uses: apple-actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466
+        with:
+          keychain: signing_temp
+          p12-file-base64: ${{secrets.MACOS_CERTIFICATE}}
+          p12-password: ${{secrets.MACOS_CERTIFICATE_PASSWORD}}
+
+      - name: Prepare signing
+        env:
+          MACOS_NOTARY_KEY: ${{secrets.MACOS_NOTARY_KEY}}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k signing_temp.keychain || true
+
+          SIGN_IDENTITY="$(security find-identity -v -p codesigning signing_temp.keychain | grep "Developer ID Application" | head -n 1 | awk '{print $2}')"
+          if [ -z "$SIGN_IDENTITY" ]; then
+            echo "No Developer ID Application identity found."
+            exit 1
+          fi
+          echo "MAC_SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
+
+          (umask 077 && echo "$MACOS_NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8")
+          echo "MAC_NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+
       - name: Build
         run: bash -c "cd pkg && rm -Rf ./build/ && ARCH=arm64 QT_BASE_DIR=/opt/Qt/${{env.QT_VERSION}} CI_BUILD=1 ./build-desktop.sh"
+        env:
+          VCPKG_ROOT: ${{github.workspace}}/vcpkg
+          MAC_NOTARY_KEY_ID: ${{secrets.MACOS_NOTARY_KEY_ID}}
+          MAC_NOTARY_ISSUER_ID: ${{secrets.MACOS_NOTARY_ISSUER_ID}}
+
+      - name: Lock signing
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          security lock-keychain signing_temp.keychain || true
 
       - name: Upload
         uses: softprops/action-gh-release@v3
         with:
           files: |
-            pkg/build/PCBioUnlock-arm64.dmg
+            pkg/build/PulseUnlock-arm64.dmg

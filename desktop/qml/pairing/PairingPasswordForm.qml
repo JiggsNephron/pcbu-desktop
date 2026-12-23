@@ -1,8 +1,9 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 
-import PCBioUnlock
+import PulseUnlock
 import 'qrc:/ui/base'
 
 StepForm {
@@ -26,7 +27,19 @@ StepForm {
 
                         Label {
                             id: msAccountNoticeLabel
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: 10
+                            wrapMode: Text.WordWrap
+                            textFormat: Text.StyledText
+                            linkColor: Material.accent
                             text: QI18n.Get('notice_ms_account')
+                            onLinkActivated: (link) => Qt.openUrlExternally(link)
+
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.NoButton
+                                cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            }
                         }
 
                         RowLayout {
@@ -97,10 +110,9 @@ StepForm {
                                 text: '%1:'.arg(QI18n.Get('password'))
                                 verticalAlignment: Text.AlignVCenter
                             }
-                            TextField {
+                            PasswordField {
                                 Layout.fillWidth: true
                                 id: pairingPwTextField
-                                echoMode: TextField.Password
                                 onTextChanged: {
                                     let data = PairingForm.GetData();
                                     data.password = pairingPwTextField.text;

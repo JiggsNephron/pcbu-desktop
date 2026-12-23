@@ -6,7 +6,7 @@
 #include <spdlog/spdlog.h>
 
 std::string AppInfo::GetVersion() {
-  std::string version = "3.3.2";
+  std::string version = PCBU_VERSION;
   if(PCBU_DEBUG)
     version += fmt::format("-{}-{}", GIT_BRANCH, GIT_COMMIT_HASH);
   return version;
@@ -18,6 +18,10 @@ std::string AppInfo::GetPairingProtocolVersion() {
 
 std::string AppInfo::GetUnlockProtocolVersion() {
   return "3.0.0";
+}
+
+std::string AppInfo::GetRelayProtocolVersion() {
+  return "1.0.0";
 }
 
 std::string AppInfo::GetOperatingSystem() {

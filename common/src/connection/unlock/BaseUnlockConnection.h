@@ -2,8 +2,12 @@
 #define PAM_PCBIOUNLOCK_BASEUNLOCKSERVER_H
 
 #include <atomic>
+#include <map>
+#include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
+#include <vector>
 #include <thread>
 #include <utility>
 
@@ -32,30 +36,43 @@ public:
 
   PairedDevice GetDevice();
   PacketUnlockResponseData GetResponseData();
-  [[nodiscard]] bool HasClient() const;
+  [[nodiscard]] UnlockPhase GetPhase() const;
 
   void SetUnlockInfo(const std::string &authUser, const std::string &authProgram);
+  void SetAllowedDevices(const std::vector<PairedDevice> &devices);
+
   UnlockState PollResult();
 
 protected:
-  void PerformAuthFlow(SOCKET socket, bool needsDeviceID = false);
+  void SetPhase(UnlockPhase phase);
+  void PerformAuthFlow(ConnectionStream &stream, bool needsDeviceID = false);
 
 private:
-  void OnPacketReceived(SOCKET socket, Packet &packet);
-  bool SendUnlockRequest(SOCKET socket);
-  void OnResponseReceived(const Packet &packet);
+  struct ConnectionInfo {
+    UnlockConnectionState state{};
+    PairedDevice device{};
+  };
+
+  bool OnPacketReceived(ConnectionStream &stream, const Packet &packet, bool isServerConnection);
+  bool OnResponseReceived(ConnectionStream &stream, const Packet &packet, const PairedDevice &device, bool isServerConnection);
+  PacketError SendUnlockRequest(ConnectionStream &stream, const PairedDevice &device);
+
+  bool HandleUnverifiedError(UnlockState state, bool isServerConnection);
+  std::optional<PairedDevice> FindAllowedDevice(const std::string &deviceId);
+  static UnlockState MapPacketError(PacketError error, UnlockState fallback);
 
 protected:
   std::atomic<bool> m_IsRunning{};
   std::thread m_AcceptThread{};
-  std::atomic<bool> m_HasConnection{};
+  std::atomic<UnlockPhase> m_Phase{UnlockPhase::STARTING};
   std::string m_UserName{};
 
   std::atomic<UnlockState> m_UnlockState{};
   PairedDevice m_PairedDevice{};
   PacketUnlockResponseData m_ResponseData{};
 
-  std::map<SOCKET, UnlockConnectionState> m_ConnectionStates{};
+  std::map<ConnectionStream *, ConnectionInfo> m_Connections{};
+  std::vector<PairedDevice> m_AllowedDevices{};
   std::mutex m_StateMutex{};
 
   std::string m_AuthUser{};

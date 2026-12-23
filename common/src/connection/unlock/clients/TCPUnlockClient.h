@@ -5,7 +5,7 @@
 
 class TCPUnlockClient : public BaseUnlockConnection {
 public:
-  TCPUnlockClient(const PairedDevice &device);
+  explicit TCPUnlockClient(const PairedDevice &device);
 
   bool Start() override;
   void Stop() override;

@@ -1,15 +1,19 @@
 #include "MainWindow.h"
 
-#include "installer/ServiceInstaller.h"
-#include "platform/PlatformHelper.h"
+#include <algorithm>
+#include <regex>
+
+#include "installer/AppInstaller.h"
+#include "installer/StartupChecks.h"
+#include "installer/service/ServiceInstaller.h"
 #include "shell/Shell.h"
 #include "storage/AppSettings.h"
 #include "storage/PairedDevicesStorage.h"
-#include "utils/AppInfo.h"
 #include "utils/ResourceHelper.h"
 
-#include <algorithm>
-#include <regex>
+#ifdef APPLE
+#include "storage/MacAgentStorage.h"
+#endif
 
 MainWindow::~MainWindow() {
   if(m_LoadingThread.joinable())
@@ -39,8 +43,99 @@ QString MainWindow::GetLicenseText() {
   return {};
 }
 
+bool MainWindow::NeedsAccessibility() {
+#ifdef APPLE
+  if(!ServiceInstaller::IsInstalled())
+    return false;
+  return !MacAgentStorage::HasAccessibility().value_or(false);
+#else
+  return false;
+#endif
+}
+
+void MainWindow::RequestAccessibility() {
+#ifdef APPLE
+  MacAgentStorage::RequestAccessibility();
+#endif
+}
+
+void MainWindow::PerformStartupChecks(QObject *window) {
+  if(m_LoadingThread.joinable())
+    m_LoadingThread.join();
+  m_LoadingThread = std::thread([window]() {
+    auto finish = [window](bool success, bool needsReinstall) {
+      QMetaObject::invokeMethod(window, "onStartupChecksFinished", Q_ARG(QVariant, success), Q_ARG(QVariant, needsReinstall));
+    };
+
+    auto error = StartupChecks::Run();
+    if(error.has_value()) {
+      QMetaObject::invokeMethod(window, "showFatalErrorMessage", Q_ARG(QVariant, QString::fromUtf8(error.value())));
+      finish(false, false);
+      return;
+    }
+
+    Shell::SetElevatorLostHandler([window]() {
+      QMetaObject::invokeMethod(window, "showFatalErrorMessage",
+                                Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error_elevator_lost", I18n::Get("product_name")))));
+    });
+    finish(true, StartupChecks::NeedsReinstall());
+  });
+}
+
+void MainWindow::Show(QObject *viewLoader) {
+  QMetaObject::invokeMethod(viewLoader, "setSource", Q_ARG(QUrl, QUrl("qrc:/ui/forms/MainForm.qml")));
+}
+
+void MainWindow::OnInstallClicked(QObject *window) {
+  if(m_LoadingThread.joinable())
+    m_LoadingThread.join();
+  m_LoadingThread = std::thread([window]() {
+    QMetaObject::invokeMethod(window, "showLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("please_wait"))));
+    auto logCallback = [window](const std::string &str) {
+      spdlog::info(str);
+      QMetaObject::invokeMethod(window, "appendLoadingOutput", Q_ARG(QVariant, QString::fromUtf8(str)));
+    };
+    auto installer = AppInstaller(logCallback);
+    try {
+      if(ServiceInstaller::IsInstalled())
+        installer.Uninstall();
+      else
+        installer.Install();
+      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("success"))));
+    } catch(const std::exception &ex) {
+      logCallback(ex.what());
+      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error"))));
+    }
+  });
+}
+
+void MainWindow::OnReinstallClicked(QObject *window) {
+  if(m_LoadingThread.joinable())
+    m_LoadingThread.join();
+  m_LoadingThread = std::thread([window]() {
+    QMetaObject::invokeMethod(window, "showLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("please_wait"))));
+    auto logCallback = [window](const std::string &str) {
+      spdlog::info(str);
+      QMetaObject::invokeMethod(window, "appendLoadingOutput", Q_ARG(QVariant, QString::fromUtf8(str)));
+    };
+    try {
+      AppInstaller(logCallback).Reinstall();
+      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("success"))));
+    } catch(const std::exception &ex) {
+      logCallback(ex.what());
+      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error"))));
+    }
+  });
+}
+
+void MainWindow::OnRemoveDeviceClicked(QObject *viewLoader, const QString &pairingId) {
+  PairedDevicesStorage::RemoveDevice(pairingId.toStdString());
+  Show(viewLoader);
+}
+
 QVariantMap MainWindow::GetDeviceTcpAddresses(const QString &pairingId) {
   QVariantMap result{};
+  PairedDevicesStorage::InvalidateCache();
   auto device = PairedDevicesStorage::GetDeviceByID(pairingId.toStdString());
   if(!device.has_value())
     return result;
@@ -61,6 +156,7 @@ bool MainWindow::SetDeviceTcpAddresses(const QString &pairingId, const QString &
   if(!secondary.empty() && !std::regex_match(secondary, ipV4Regex))
     return false;
 
+  PairedDevicesStorage::InvalidateCache();
   auto devices = PairedDevicesStorage::GetDevices();
   auto deviceIt = std::ranges::find_if(devices, [&pairingId](const PairedDevice &device) { return device.id == pairingId.toStdString(); });
   if(deviceIt == devices.end() || deviceIt->pairingMethod != PairingMethod::TCP)
@@ -72,102 +168,4 @@ bool MainWindow::SetDeviceTcpAddresses(const QString &pairingId, const QString &
     deviceIt->lastSuccessfulIpAddress = {};
   PairedDevicesStorage::SaveDevices(devices);
   return true;
-}
-
-bool MainWindow::PerformStartupChecks(QObject *viewLoader, QObject *window) {
-  if(!Shell::IsRunningAsAdmin()) {
-    QMetaObject::invokeMethod(window, "showFatalErrorMessage", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error_not_admin"))));
-    return false;
-  }
-#if defined(LINUX) || defined(APPLE)
-  if(Shell::RunUserCommand("which bash").exitCode != 0) {
-    QMetaObject::invokeMethod(window, "showFatalErrorMessage", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error_unix_missing_dep", "bash"))));
-    return false;
-  }
-#ifdef LINUX
-  if(Shell::RunUserCommand("test -f /etc/shadow").exitCode != 0) {
-    QMetaObject::invokeMethod(window, "showFatalErrorMessage",
-                              Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error_unix_missing_dep", "Shadow file"))));
-    return false;
-  }
-  if(!PlatformHelper::HasNativeLibrary("libcrypt.so.1")) {
-    QMetaObject::invokeMethod(window, "showFatalErrorMessage",
-                              Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error_unix_missing_dep", "libcrypt.so.1 (libxcrypt-compat)"))));
-    return false;
-  }
-  if(!PlatformHelper::HasNativeLibrary("libcrypto.so.3") || !PlatformHelper::HasNativeLibrary("libssl.so.3")) {
-    QMetaObject::invokeMethod(window, "showFatalErrorMessage", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error_unix_missing_dep", "OpenSSL 3"))));
-    return false;
-  }
-  if(!PlatformHelper::HasNativeLibrary("libbluetooth.so") && !PlatformHelper::HasNativeLibrary("libbluetooth.so.3")) {
-    QMetaObject::invokeMethod(window, "showFatalErrorMessage",
-                              Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error_unix_missing_dep", "libbluetooth"))));
-    return false;
-  }
-#endif
-#endif
-  const auto installedVersion = AppSettings::Get().installedVersion;
-  if(ServiceInstaller::IsInstalled() && (AppInfo::CompareVersion(installedVersion, AppInfo::GetVersion()) == 1 || installedVersion.empty()))
-    OnReinstallClicked(window);
-  return true;
-}
-
-void MainWindow::Show(QObject *viewLoader) {
-  QMetaObject::invokeMethod(viewLoader, "setSource", Q_ARG(QUrl, QUrl("qrc:/ui/forms/MainForm.qml")));
-}
-
-void MainWindow::OnInstallClicked(QObject *window) {
-  if(m_LoadingThread.joinable())
-    m_LoadingThread.join();
-  m_LoadingThread = std::thread([window]() {
-    QMetaObject::invokeMethod(window, "showLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("please_wait"))));
-    auto logCallback = [window](const std::string &str) {
-      spdlog::info(str);
-      QMetaObject::invokeMethod(window, "appendLoadingOutput", Q_ARG(QVariant, QString::fromUtf8(str)));
-    };
-    auto installer = ServiceInstaller(logCallback);
-    try {
-      if(ServiceInstaller::IsInstalled()) {
-        installer.Uninstall();
-        installer.ClearSettings();
-      } else {
-        installer.Install();
-        installer.ApplySettings(installer.GetSettings(), true);
-      }
-      AppSettings::SetInstalledVersion(ServiceInstaller::IsInstalled());
-      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("success"))));
-    } catch(const std::exception &ex) {
-      logCallback(ex.what());
-      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error"))));
-    }
-  });
-}
-
-void MainWindow::OnReinstallClicked(QObject *window) {
-  if(m_LoadingThread.joinable())
-    m_LoadingThread.join();
-  m_LoadingThread = std::thread([window]() {
-    QMetaObject::invokeMethod(window, "showLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("please_wait"))));
-    auto logCallback = [window](const std::string &str) {
-      spdlog::info(str);
-      QMetaObject::invokeMethod(window, "appendLoadingOutput", Q_ARG(QVariant, QString::fromUtf8(str)));
-    };
-    auto installer = ServiceInstaller(logCallback);
-    try {
-      if(ServiceInstaller::IsInstalled())
-        installer.Uninstall();
-      installer.Install();
-      installer.ApplySettings(installer.GetSettings(), false);
-      AppSettings::SetInstalledVersion(true);
-      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("success"))));
-    } catch(const std::exception &ex) {
-      logCallback(ex.what());
-      QMetaObject::invokeMethod(window, "finishLoadingScreen", Q_ARG(QVariant, QString::fromUtf8(I18n::Get("error"))));
-    }
-  });
-}
-
-void MainWindow::OnRemoveDeviceClicked(QObject *viewLoader, const QString &pairingId) {
-  PairedDevicesStorage::RemoveDevice(pairingId.toStdString());
-  Show(viewLoader);
 }

@@ -2,50 +2,48 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
-import PCBioUnlock
+import PulseUnlock
 
 ApplicationWindow {
     id: logsWindow
     width: 800
     height: 600
     title: QI18n.Get('logs')
+
+    property var logNames: Qt.platform.os === 'osx' ? ['desktop_logs', 'module_logs', 'elevator_logs', 'mac_agent_logs'] : ['desktop_logs', 'module_logs', 'elevator_logs']
+    property var logTexts: logNames.map(function () { return QI18n.Get('loading'); })
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 25
-        ColumnLayout {
-            Layout.preferredWidth: parent.width
-            Layout.preferredHeight: parent.height / 2
-            Label {
-                text: '%1:'.arg(QI18n.Get('desktop_logs'))
-            }
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                id: desktopLogScrollView
-                TextArea {
-                    id: desktopLogTextArea
-                    readOnly: true
-                    wrapMode: Text.WordWrap
-                    text: QI18n.Get('loading')
+        spacing: 10
+        Label {
+            text: QI18n.Get('logs')
+            font.pointSize: 36
+        }
+        TabBar {
+            id: logTabBar
+            Layout.fillWidth: true
+            Repeater {
+                model: logsWindow.logNames
+                TabButton {
+                    text: QI18n.Get(modelData)
                 }
             }
         }
-        ColumnLayout {
-            Layout.topMargin: 25
-            Layout.preferredWidth: parent.width
-            Layout.preferredHeight: parent.height / 2
-            Label {
-                text: '%1:'.arg(QI18n.Get('module_logs'))
-            }
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                id: moduleLogScrollView
-                TextArea {
-                    id: moduleLogTextArea
-                    readOnly: true
-                    wrapMode: Text.WordWrap
-                    text: QI18n.Get('loading')
+        StackLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            currentIndex: logTabBar.currentIndex
+            Repeater {
+                model: logsWindow.logTexts
+                ScrollView {
+                    TextArea {
+                        readOnly: true
+                        wrapMode: Text.WordWrap
+                        text: modelData
+                        Component.onCompleted: cursorPosition = length
+                    }
                 }
             }
         }
@@ -54,10 +52,7 @@ ApplicationWindow {
         LogsWindow.LoadLogs(logsWindow);
     }
 
-    function setLogs(desktopLogs, moduleLogs) {
-        desktopLogTextArea.text = desktopLogs;
-        moduleLogTextArea.text = moduleLogs;
-        desktopLogTextArea.cursorPosition = desktopLogTextArea.length;
-        moduleLogTextArea.cursorPosition = moduleLogTextArea.length;
+    function setLogs(desktopLogs, moduleLogs, elevatorLogs, macAgentLogs) {
+        logTexts = [desktopLogs, moduleLogs, elevatorLogs, macAgentLogs].slice(0, logNames.length);
     }
 }

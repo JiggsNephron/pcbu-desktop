@@ -1,10 +1,9 @@
 #include "TCPUnlockClient.h"
+#include "TcpAddressPlan.h"
 
 #include "connection/SocketDefs.h"
+#include "connection/stream/SocketStream.h"
 #include "storage/AppSettings.h"
-
-#include <algorithm>
-#include <vector>
 
 #ifdef WINDOWS
 #include <Ws2tcpip.h>
@@ -25,144 +24,94 @@ bool TCPUnlockClient::Start() {
 
   WSA_STARTUP
   m_IsRunning = true;
-  m_AcceptThread = std::thread(&TCPUnlockClient::ConnectThread, this);
+  SetPhase(UnlockPhase::CLIENT_CONNECTING);
+  m_AcceptThread = std::thread([this]() {
+    try {
+      ConnectThread();
+    } catch(const std::exception &ex) {
+      spdlog::error("TCP client failed: {}", ex.what());
+      m_UnlockState = UnlockState::UNK_ERROR;
+      m_IsRunning = false;
+      SOCKET_CLOSE(m_ClientSocket);
+    }
+  });
   return true;
 }
 
 void TCPUnlockClient::Stop() {
-  if(!m_IsRunning)
-    return;
-
-  if(m_ClientSocket != SOCKET_INVALID && m_HasConnection)
-    write(m_ClientSocket, "CLOSE", 5);
-
   m_IsRunning = false;
-  m_HasConnection = false;
-  SOCKET_CLOSE(m_ClientSocket);
   if(m_AcceptThread.joinable())
     m_AcceptThread.join();
 }
 
 void TCPUnlockClient::ConnectThread() {
   auto settings = AppSettings::Get();
-  spdlog::info("Connecting via TCP...");
-
-  std::vector<std::string> candidates{};
-  auto addCandidate = [&candidates](const std::string &ipAddress) {
-    if(!ipAddress.empty() && std::ranges::find(candidates, ipAddress) == candidates.end())
-      candidates.emplace_back(ipAddress);
-  };
-
-  addCandidate(m_PairedDevice.lastSuccessfulIpAddress);
-  addCandidate(m_PairedDevice.ipAddress);
-  addCandidate(m_PairedDevice.secondaryIpAddress);
-
-  if(candidates.empty()) {
-    spdlog::error("No TCP IP addresses configured.");
-    m_IsRunning = false;
+  const auto &device = m_PairedDevice;
+  bool connected = TcpAddressPlan::Try(device.ipAddress, device.secondaryIpAddress, device.lastSuccessfulIpAddress,
+                                       settings.clientConnectTimeout, settings.clientConnectRetries,
+                                       [this](const std::string &address, uint32_t timeout) {
+                                         return !m_IsRunning || ConnectToAddress(address, timeout);
+                                       });
+  if(!connected)
     m_UnlockState = UnlockState::CONNECT_ERROR;
-    return;
-  }
-
-  if(candidates.size() == 1) {
-    for(uint32_t retry = 0; retry <= settings.clientConnectRetries && m_IsRunning; ++retry) {
-      if(ConnectToAddress(candidates[0], settings.clientConnectTimeout))
-        return;
-    }
-  } else {
-    for(const auto &candidate : candidates) {
-      if(!m_IsRunning)
-        break;
-      if(ConnectToAddress(candidate, 1))
-        return;
-    }
-    for(const auto &candidate : candidates) {
-      if(!m_IsRunning)
-        break;
-      if(ConnectToAddress(candidate, settings.clientConnectTimeout))
-        return;
-    }
-  }
-
   m_IsRunning = false;
-  m_HasConnection = false;
-  m_UnlockState = UnlockState::CONNECT_ERROR;
 }
 
 bool TCPUnlockClient::ConnectToAddress(const std::string &ipAddress, uint32_t timeoutSeconds) {
   auto settings = AppSettings::Get();
-  spdlog::info("Trying TCP address '{}' with timeout {}s...", ipAddress, timeoutSeconds);
-  SOCKET clientSocket = (SOCKET)SOCKET_INVALID;
-
+  bool connected = false;
   struct sockaddr_in serv_addr{};
   serv_addr.sin_family = AF_INET;
   serv_addr.sin_port = htons((u_short)m_Port);
   if(inet_pton(AF_INET, ipAddress.c_str(), &serv_addr.sin_addr) <= 0) {
-    spdlog::error("Invalid IP address '{}'.", ipAddress);
+    spdlog::error("Invalid IP address.");
     return false;
   }
 
-  if((clientSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)) == SOCKET_INVALID) {
+  if((m_ClientSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)) == SOCKET_INVALID) {
     spdlog::error("socket() failed. (Code={})", SOCKET_LAST_ERROR);
     return false;
   }
-  m_ClientSocket = clientSocket;
 
-  struct timeval connectTimeout{};
-  connectTimeout.tv_sec = (long)timeoutSeconds;
-  fd_set fdSet{};
   int opt = 1;
   int error = 0;
   socklen_t errorLen = sizeof(error);
-  if(!SetSocketRWTimeout(clientSocket, settings.clientSocketTimeout)) {
+  if(!SetSocketRWTimeout(m_ClientSocket, settings.clientSocketTimeout)) {
     spdlog::error("Failed setting R/W timeout for socket. (Code={})", SOCKET_LAST_ERROR);
     goto threadEnd;
   }
-  if(!SetSocketBlocking(clientSocket, false)) {
+  if(!SetSocketBlocking(m_ClientSocket, false)) {
     spdlog::error("Failed setting socket to non-blocking mode. (Code={})", SOCKET_LAST_ERROR);
     goto threadEnd;
   }
-  if(setsockopt(clientSocket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&opt), sizeof(opt))) {
+  if(setsockopt(m_ClientSocket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&opt), sizeof(opt))) {
     spdlog::error("setsockopt(TCP_NODELAY) failed. (Code={})", SOCKET_LAST_ERROR);
     goto threadEnd;
   }
 
-  if(connect(clientSocket, reinterpret_cast<struct sockaddr *>(&serv_addr), sizeof(serv_addr)) < 0) {
+  if(connect(m_ClientSocket, reinterpret_cast<struct sockaddr *>(&serv_addr), sizeof(serv_addr)) < 0) {
     auto error = SOCKET_LAST_ERROR;
     if(error != SOCKET_ERROR_IN_PROGRESS && error != SOCKET_ERROR_WOULD_BLOCK) {
-      spdlog::error("connect() failed for '{}'. (Code={})", ipAddress, error);
+      spdlog::error("connect() failed. (Code={})", error);
       goto threadEnd;
     }
   }
-  FD_ZERO(&fdSet);
-  FD_SET(clientSocket, &fdSet);
-  if(select((int)clientSocket + 1, nullptr, &fdSet, nullptr, &connectTimeout) <= 0) {
-    spdlog::error("select() timed out or failed for '{}'. (Code={})", ipAddress, SOCKET_LAST_ERROR);
+  if(WaitForConnection(m_ClientSocket, timeoutSeconds, m_IsRunning) <= 0 || !m_IsRunning)
     goto threadEnd;
-  }
+  if(getsockopt(m_ClientSocket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&error), &errorLen) < 0 || error != 0)
+    goto threadEnd;
 
-  if (getsockopt(clientSocket, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&error), &errorLen) < 0) {
-    spdlog::error("getsockopt(SO_ERROR) failed. (Code={})", SOCKET_LAST_ERROR);
-    goto threadEnd;
-  }
-  if (error != 0) {
-    spdlog::error("getsockopt(SO_ERROR) returned an error for '{}'. (Code={})", ipAddress, error);
-    goto threadEnd;
-  }
-
-  m_HasConnection = true;
+  connected = true;
   m_PairedDevice.lastSuccessfulIpAddress = ipAddress;
-  PerformAuthFlow(clientSocket);
-  m_IsRunning = false;
-  m_HasConnection = false;
-  SOCKET_CLOSE(clientSocket);
-  m_ClientSocket = (SOCKET)SOCKET_INVALID;
-  return true;
+  {
+    SocketStream stream(m_ClientSocket, &m_IsRunning, settings.clientSocketTimeout);
+    PerformAuthFlow(stream);
+  }
+  if(!m_IsRunning && m_Phase == UnlockPhase::PHONE_UNLOCKING)
+    SocketWrite(m_ClientSocket, "CLOSE", 5);
 
 threadEnd:
-  m_HasConnection = false;
-  if(m_ClientSocket == clientSocket)
-    m_ClientSocket = (SOCKET)SOCKET_INVALID;
-  SOCKET_CLOSE(clientSocket);
-  return false;
+  SOCKET_CLOSE(m_ClientSocket);
+  m_ClientSocket = (SOCKET)SOCKET_INVALID;
+  return connected;
 }

@@ -8,6 +8,7 @@ find_package(Threads REQUIRED)
 find_package(OpenSSL 3 REQUIRED)
 
 add_compile_definitions("PCBU_DEBUG=$<CONFIG:Debug>")
+add_compile_definitions(PCBU_VERSION="${CMAKE_PROJECT_VERSION}")
 add_compile_definitions(TARGET_ARCH="${TARGET_ARCH}")
 if(WIN32)
     add_compile_definitions(WINDOWS _WIN32_WINNT=0x0A00)
@@ -48,6 +49,8 @@ elseif(APPLE)
             src/connection/unlock/servers/BTUnlockServer.Mac.mm
             src/platform/PlatformHelper.Mac.cpp
             src/platform/BluetoothHelper.Mac.mm
+            src/storage/MacAgentStorage.cpp
+            src/storage/MacAgentStorage.h
     )
 elseif(UNIX)
     find_package(PkgConfig REQUIRED)
@@ -56,13 +59,14 @@ elseif(UNIX)
     add_compile_definitions(LINUX HAVE_CRYPT_H)
     set(PLATFORM_LIBS
             PkgConfig::libxcrypt
-            bluetooth
     )
     set(PLATFORM_SRC
             src/connection/unlock/clients/BTUnlockClient.cpp
             src/connection/unlock/servers/BTUnlockServer.cpp
             src/platform/PlatformHelper.Linux.cpp
             src/platform/BluetoothHelper.Linux.cpp
+            src/platform/LibBluetooth.cpp
+            src/platform/LibBluetooth.h
     )
 endif()
 
@@ -72,8 +76,22 @@ add_library(pcbu_common
         src/connection/BaseConnection.h
         src/connection/UDPBroadcaster.cpp
         src/connection/UDPBroadcaster.h
+        src/connection/stream/ConnectionStream.cpp
+        src/connection/stream/ConnectionStream.h
+        src/connection/stream/SocketStream.cpp
+        src/connection/stream/SocketStream.h
+        src/connection/stream/WebSocketStream.cpp
+        src/connection/stream/WebSocketStream.h
+        src/connection/web/HttpClient.cpp
+        src/connection/web/HttpClient.h
+        src/connection/web/TlsContext.cpp
+        src/connection/web/TlsContext.h
         src/connection/pairing/PairingServer.cpp
         src/connection/pairing/PairingServer.h
+        src/connection/pairing/TCPPairingServer.cpp
+        src/connection/pairing/TCPPairingServer.h
+        src/connection/pairing/CloudPairingServer.cpp
+        src/connection/pairing/CloudPairingServer.h
         src/connection/pairing/UDPPairingBroadcaster.cpp
         src/connection/pairing/UDPPairingBroadcaster.h
         src/connection/pairing/PairingStructs.h
@@ -83,6 +101,8 @@ add_library(pcbu_common
         src/connection/unlock/UDPUnlockBroadcaster.h
         src/connection/unlock/clients/TCPUnlockClient.h
         src/connection/unlock/clients/TCPUnlockClient.cpp
+        src/connection/unlock/clients/CloudUnlockClient.h
+        src/connection/unlock/clients/CloudUnlockClient.cpp
         src/connection/unlock/clients/BTUnlockClient.h
         src/connection/unlock/servers/BTUnlockServer.h
         src/connection/unlock/servers/TCPUnlockServer.cpp
@@ -97,6 +117,12 @@ add_library(pcbu_common
         src/platform/BluetoothHelper.h
         src/shell/Shell.cpp
         src/shell/Shell.h
+        src/shell/LocalShell.cpp
+        src/shell/LocalShell.h
+        src/shell/ElevatorService.cpp
+        src/shell/ElevatorService.h
+        src/shell/IPCHelper.cpp
+        src/shell/IPCHelper.h
         src/storage/AppSettings.cpp
         src/storage/AppSettings.h
         src/storage/LoggingSystem.cpp
@@ -122,7 +148,6 @@ add_library(pcbu_common
 )
 target_include_directories(pcbu_common PUBLIC
         src
-        ${cpp_httplib_SOURCE_DIR}
 )
 target_link_libraries(pcbu_common PUBLIC
         Threads::Threads
@@ -130,10 +155,13 @@ target_link_libraries(pcbu_common PUBLIC
         spdlog::spdlog
         OpenSSL::Crypto
         OpenSSL::SSL
-        Boost::system
+        Boost::asio
+        Boost::beast
+        Boost::dll
         Boost::filesystem
         Boost::process
-        Boost::asio
+        Boost::system
+        Boost::url
         ${PLATFORM_LIBS}
 )
 

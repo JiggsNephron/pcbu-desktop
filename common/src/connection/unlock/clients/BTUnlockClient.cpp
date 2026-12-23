@@ -1,6 +1,7 @@
 #include "BTUnlockClient.h"
 
 #include "connection/SocketDefs.h"
+#include "connection/stream/SocketStream.h"
 #include "platform/BluetoothHelper.h"
 #include "storage/AppSettings.h"
 
@@ -13,6 +14,8 @@
 #elif LINUX
 #include <bluetooth/bluetooth.h>
 #include <bluetooth/rfcomm.h>
+
+#include "platform/LibBluetooth.h"
 #endif
 
 BTUnlockClient::BTUnlockClient(const std::string &deviceAddress, const PairedDevice &device) : BaseUnlockConnection(device) {
@@ -28,20 +31,22 @@ bool BTUnlockClient::Start() {
 
   WSA_STARTUP
   m_IsRunning = true;
-  m_AcceptThread = std::thread(&BTUnlockClient::ConnectThread, this);
+  SetPhase(UnlockPhase::CLIENT_CONNECTING);
+  m_AcceptThread = std::thread([this]() {
+    try {
+      ConnectThread();
+    } catch(const std::exception &ex) {
+      spdlog::error("BT client failed: {}", ex.what());
+      m_UnlockState = UnlockState::UNK_ERROR;
+      m_IsRunning = false;
+      SOCKET_CLOSE(m_ClientSocket);
+    }
+  });
   return true;
 }
 
 void BTUnlockClient::Stop() {
-  if(!m_IsRunning)
-    return;
-
-  if(m_ClientSocket != -1 && m_HasConnection)
-    write(m_ClientSocket, "CLOSE", 5);
-
   m_IsRunning = false;
-  m_HasConnection = false;
-  SOCKET_CLOSE(m_ClientSocket);
   if(m_AcceptThread.joinable())
     m_AcceptThread.join();
 }
@@ -74,7 +79,7 @@ void BTUnlockClient::ConnectThread() {
   struct sockaddr_rc address = {0};
   address.rc_family = AF_BLUETOOTH;
   address.rc_channel = m_Channel;
-  str2ba(m_DeviceAddress.c_str(), &address.rc_bdaddr);
+  LibBluetooth::str2ba(m_DeviceAddress.c_str(), &address.rc_bdaddr);
 #endif
 
 socketStart:
@@ -85,10 +90,6 @@ socketStart:
     return;
   }
 
-  fd_set fdSet{};
-  FD_SET(m_ClientSocket, &fdSet);
-  struct timeval connectTimeout{};
-  connectTimeout.tv_sec = (long)settings.clientConnectTimeout;
   int error = 0;
   socklen_t errorLen = sizeof(error);
   if(!SetSocketRWTimeout(m_ClientSocket, settings.clientSocketTimeout)) {
@@ -110,8 +111,9 @@ socketStart:
       goto threadEnd;
     }
   }
-  if(select((int)m_ClientSocket + 1, nullptr, &fdSet, nullptr, &connectTimeout) <= 0) {
-    spdlog::error("select() timed out or failed. (Code={}, Retry={})", SOCKET_LAST_ERROR, numRetries);
+  if(WaitForConnection(m_ClientSocket, settings.clientConnectTimeout, m_IsRunning) <= 0) {
+    if(m_IsRunning)
+      spdlog::error("Connect timed out or failed. (Code={}, Retry={})", SOCKET_LAST_ERROR, numRetries);
     if(numRetries < settings.clientConnectRetries && m_IsRunning) {
       SOCKET_CLOSE(m_ClientSocket);
       numRetries++;
@@ -137,11 +139,14 @@ socketStart:
     goto threadEnd;
   }
 
-  m_HasConnection = true;
-  PerformAuthFlow(m_ClientSocket);
+  {
+    SocketStream stream(m_ClientSocket, &m_IsRunning, settings.clientSocketTimeout);
+    PerformAuthFlow(stream);
+  }
+  if(!m_IsRunning && m_Phase == UnlockPhase::PHONE_UNLOCKING)
+    SocketWrite(m_ClientSocket, "CLOSE", 5);
 
 threadEnd:
   m_IsRunning = false;
-  m_HasConnection = false;
   SOCKET_CLOSE(m_ClientSocket);
 }

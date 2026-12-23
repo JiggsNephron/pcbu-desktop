@@ -2,11 +2,19 @@
 #define PCBU_DESKTOP_PAIREDDEVICESSTORAGE_H
 
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "PairingMethod.h"
+
+struct SshServer {
+  std::string host{};
+  std::string user{};
+  std::string keyPath{};
+  std::string passwordEnc{};
+};
 
 struct PairedDevice {
   std::string id{};
@@ -24,6 +32,8 @@ struct PairedDevice {
   uint16_t udpManualPort{};
   std::string bluetoothAddress{};
   std::string cloudToken{};
+
+  std::vector<SshServer> sshServers{};
 };
 
 class PairedDevicesStorage {
@@ -37,11 +47,18 @@ public:
   static std::vector<PairedDevice> GetDevices();
   static void SaveDevices(const std::vector<PairedDevice> &devices);
 
+  static void RememberTcpAddress(const PairedDevice &device);
+  static void InvalidateCache();
+
+  static bool HasDevicesWithMethod(PairingMethod method);
+  static void RemoveDevicesWithMethod(PairingMethod method);
+
 private:
-  static void ProtectFile(const std::string &filePath, bool protect);
-#ifdef WINDOWS
-  static bool ModifyFileAccess(const std::string &filePath, const std::string &sid, bool deny);
-#endif
+  static std::vector<PairedDevice> Load();
+  static void SaveLocked(const std::vector<PairedDevice> &devices);
+
+  static std::vector<PairedDevice> g_Cache;
+  static std::mutex g_Mutex;
 
   static constexpr std::string_view DEVICES_FILE_NAME = "paired_devices.json";
 };
