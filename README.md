@@ -8,9 +8,24 @@ This repository holds the desktop app. The phone app is available on Google Play
 <img alt="Get it on Google Play" src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="80">
 </a>
 
+## Windows PIN fallback in this fork
+
+Build 4.2.0.1 on `dual-tcp-ip-and-pin` combines the two-address TCP client with an optional five-digit PIN.
+In **Settings > Local PIN fallback**, check the paired account, enter its Windows password and a five-digit PIN, then select **Set PIN**.
+Use **Clear PIN** to disable the fallback. Refresh the PIN setup if the Windows password changes.
+
+On the PulseUnlock sign-in tile, the fifth digit submits the PIN. Five incorrect entries lock the local PIN for 60 seconds.
+In key-press mode, Enter, Space, arrow keys and mouse buttons trigger phone unlock. Digits leave the phone idle.
+Windows permission prompts keep the standard 4.2.0 behavior.
+
+Windows DPAPI protects a local record containing the PIN and account password.
+Keep `local_pin.json` restricted to SYSTEM and Administrators. Older builds may explicitly deny access to the
+Users group, including elevated administrators. Back up the encrypted file before migrating its permissions.
+Keep a working alternative Windows sign-in method available when testing the provider.
+
 ## Dual TCP addresses in this fork
 
-On the `dual-tcp-ip-addresses` branch, select an existing TCP pairing and choose **Edit TCP**.
+Select an existing TCP pairing and choose **Edit TCP**.
 Enter a primary IPv4 address and an optional second address for the same phone, then choose **Save**.
 Both addresses use the paired TCP port. Clear the second field to restore standard single-address retries.
 

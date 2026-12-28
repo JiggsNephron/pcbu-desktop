@@ -68,6 +68,21 @@ void GetAllKeyState(byte *keys, size_t len) {
   }
 }
 
+bool IsLocalPinPhoneTriggerKey(int vk) {
+  return vk == VK_RETURN || vk == VK_SPACE || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_LBUTTON ||
+         vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
+}
+
+bool HasLocalPinPhoneTrigger(const byte *keys, const byte *lastKeys) {
+  for(int i = 0; i < KEY_RANGE; i++) {
+    if(keys[i] == lastKeys[i])
+      continue;
+    if(keys[i] && IsLocalPinPhoneTriggerKey(i))
+      return true;
+  }
+  return false;
+}
+
 DWORD WINAPI CUnlockListener::ListenThread(LPVOID param) {
   auto context = static_cast<ListenContext *>(param);
   const auto module = context->module;
@@ -149,8 +164,9 @@ void CUnlockListener::Listen(ListenContext &context) {
         while(isRunning) {
           byte keys[KEY_RANGE];
           GetAllKeyState(keys, KEY_RANGE);
-          if(memcmp(keys, lastKeys, KEY_RANGE) != 0)
+          if(credential->UsesLocalPin() ? HasLocalPinPhoneTrigger(keys, lastKeys) : memcmp(keys, lastKeys, KEY_RANGE) != 0)
             break;
+          memcpy(lastKeys, keys, KEY_RANGE);
           Sleep(10);
         }
       } else if(storage.unlockBehavior == "foreground_always" || (storage.unlockBehavior == "foreground_lock_only" && isUnlock)) {

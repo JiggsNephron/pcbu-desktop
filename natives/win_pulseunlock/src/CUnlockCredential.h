@@ -101,6 +101,7 @@ public:
   void Shutdown();
 
   uint64_t SetUnlockData(const UnlockResult &result, const std::atomic<bool> *isRunning = nullptr);
+  bool UsesLocalPin() const { return _usesLocalPin; }
   bool IsUnlockSuccess() const;
   bool IsUnlockPending(uint64_t sequence) const;
   void ExpireUnlockSuccess(uint64_t sequence);
@@ -139,6 +140,8 @@ public:
   CUnlockListener *_pUnlockListener{};
   UnlockResult _unlockResult{};
   uint64_t _unlockSequence{};
+  bool _usesLocalPin{};
+  ULONGLONG _pinDeadline{};
   bool _isAutoStartBlocked{};
   mutable std::mutex _mutex{};
   std::mutex _providerMutex{};

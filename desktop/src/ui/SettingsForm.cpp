@@ -1,6 +1,10 @@
 #include "SettingsForm.h"
 
+#include <QRegularExpression>
+
+#include "platform/PlatformHelper.h"
 #include "storage/LoggingSystem.h"
+#include "storage/LocalPinStorage.h"
 #include "storage/PairedDevicesStorage.h"
 #include "utils/AppInfo.h"
 
@@ -69,6 +73,56 @@ bool SettingsForm::HasUDPDevices() {
 void SettingsForm::RemoveUDPDevices() {
   PairedDevicesStorage::RemoveDevicesWithMethod(PairingMethod::UDP);
   PairedDevicesStorage::RemoveDevicesWithMethod(PairingMethod::MANUAL_UDP);
+}
+
+bool SettingsForm::IsLocalPinEnabled() {
+  return LocalPinStorage::GetConfiguredUserName().has_value();
+}
+
+QString SettingsForm::GetLocalPinUser() {
+  auto userName = LocalPinStorage::GetConfiguredUserName();
+  if(userName.has_value())
+    return QString::fromStdString(userName.value());
+
+  auto devices = PairedDevicesStorage::GetDevices();
+  if(devices.empty())
+    return {};
+  return QString::fromStdString(devices.front().userName);
+}
+
+QString SettingsForm::SetLocalPin(const QString &pin, const QString &password) {
+  static const QRegularExpression pinRegex("^[0-9]{5}$");
+  if(!pinRegex.match(pin).hasMatch())
+    return "Enter a 5 digit PIN.";
+  if(password.isEmpty())
+    return "Enter your Windows password.";
+
+  auto userName = GetLocalPinUser().toStdString();
+  if(userName.empty())
+    return "No paired Windows user found.";
+
+  auto loginResult = PlatformHelper::CheckLogin(userName, password.toStdString());
+  switch(loginResult.result) {
+    case PlatformLoginResult::INVALID_USER:
+      return "The paired Windows user could not be validated.";
+    case PlatformLoginResult::INVALID_PASSWORD:
+      return "Incorrect Windows password.";
+    case PlatformLoginResult::ACCOUNT_LOCKED:
+      return "Windows account is locked.";
+    case PlatformLoginResult::SUCCESS:
+      break;
+    default:
+      return "Windows could not verify this account. PIN unchanged.";
+  }
+
+  if(!LocalPinStorage::Save(userName, pin.toStdString(), password.toStdString()))
+    return "Failed to write local PIN storage.";
+
+  return "";
+}
+
+bool SettingsForm::ClearLocalPin() {
+  return LocalPinStorage::Clear();
 }
 
 void SettingsForm::Show(QObject *viewLoader) {

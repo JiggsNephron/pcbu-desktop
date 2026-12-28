@@ -18,6 +18,7 @@ Form {
 
             // Common settings
             ColumnLayout {
+                Layout.minimumWidth: 365
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 14
 
@@ -385,46 +386,127 @@ Form {
                 Layout.fillWidth: true
             }
 
-            // OS settings
-            GroupBox {
-                id: serviceGroup
-                Layout.preferredHeight: serviceSettingsLayout.implicitHeight + topPadding + bottomPadding
+            ColumnLayout {
+                Layout.preferredWidth: 440
                 Layout.alignment: Qt.AlignVCenter
-                title: '%1 %2'.arg(SettingsForm.GetOperatingSystem()).arg(QI18n.Get('service_settings'))
-                ColumnLayout {
-                    id: serviceSettingsLayout
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    spacing: 8
+                spacing: 14
 
-                    function updateSshButton() {
-                        let settings = SettingsForm.GetServiceSettings();
-                        let sshOn = false;
-                        for (let i = 0; i < settings.length; i++) {
-                            if (settings[i].id === 'ssh') {
-                                sshOn = settings[i].enabled;
-                                break;
+                // OS settings
+                GroupBox {
+                    id: serviceGroup
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: serviceSettingsLayout.implicitHeight + topPadding + bottomPadding
+                    title: '%1 %2'.arg(SettingsForm.GetOperatingSystem()).arg(QI18n.Get('service_settings'))
+                    ColumnLayout {
+                        id: serviceSettingsLayout
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        spacing: 8
+
+                        function updateSshButton() {
+                            let settings = SettingsForm.GetServiceSettings();
+                            let sshOn = false;
+                            for (let i = 0; i < settings.length; i++) {
+                                if (settings[i].id === 'ssh') {
+                                    sshOn = settings[i].enabled;
+                                    break;
+                                }
+                            }
+                            for (let i = 0; i < children.length; i++) {
+                                if (children[i].objectName === 'sshServersBtn')
+                                    children[i].enabled = sshOn;
                             }
                         }
-                        for (let i = 0; i < children.length; i++) {
-                            if (children[i].objectName === 'sshServersBtn')
-                                children[i].enabled = sshOn;
+
+                        function updateUnlockBehavior() {
+                            let settings = SettingsForm.GetServiceSettings();
+                            let loginScreenOn = true;
+                            for (let i = 0; i < settings.length; i++) {
+                                if (settings[i].id === 'macLoginScreen') {
+                                    loginScreenOn = settings[i].enabled;
+                                    break;
+                                }
+                            }
+                            for (let i = 0; i < children.length; i++) {
+                                if (children[i].objectName === 'unlockBehavior')
+                                    children[i].enabled = loginScreenOn;
+                            }
                         }
                     }
+                }
 
-                    function updateUnlockBehavior() {
-                        let settings = SettingsForm.GetServiceSettings();
-                        let loginScreenOn = true;
-                        for (let i = 0; i < settings.length; i++) {
-                            if (settings[i].id === 'macLoginScreen') {
-                                loginScreenOn = settings[i].enabled;
-                                break;
-                            }
+                GroupBox {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: localPinLayout.implicitHeight + topPadding + bottomPadding
+                    visible: SettingsForm.GetOperatingSystem() === 'Windows'
+                    title: 'Local PIN fallback'
+                    ColumnLayout {
+                        id: localPinLayout
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        spacing: 8
+
+                        Label {
+                            id: pinStatus
+                            property bool configured: SettingsForm.IsLocalPinEnabled()
+                            property string localPinUser: SettingsForm.GetLocalPinUser()
+
+                            Layout.fillWidth: true
+                            text: configured ? 'Enabled' : 'Disabled'
+                            ToolTip.text: localPinUser
+                            ToolTip.visible: configured && hovered
                         }
-                        for (let i = 0; i < children.length; i++) {
-                            if (children[i].objectName === 'unlockBehavior')
-                                children[i].enabled = loginScreenOn;
+
+                        TextField {
+                            id: localPinPasswordTextField
+                            Layout.fillWidth: true
+                            echoMode: TextField.Password
+                            placeholderText: 'Windows password'
+                        }
+
+                        TextField {
+                            id: localPinTextField
+                            Layout.fillWidth: true
+                            echoMode: TextField.Password
+                            validator: RegularExpressionValidator {
+                                regularExpression: /[0-9]{0,5}/
+                            }
+                            maximumLength: 5
+                            placeholderText: '5 digit PIN'
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                Layout.fillWidth: true
+                                text: 'Set PIN'
+                                onClicked: {
+                                    let errorMessage = SettingsForm.SetLocalPin(localPinTextField.text, localPinPasswordTextField.text);
+                                    if (errorMessage.length > 0) {
+                                        showErrorMessage(errorMessage);
+                                        return;
+                                    }
+                                    localPinTextField.text = '';
+                                    localPinPasswordTextField.text = '';
+                                    pinStatus.configured = SettingsForm.IsLocalPinEnabled();
+                                }
+                            }
+                            Button {
+                                Layout.fillWidth: true
+                                text: 'Clear PIN'
+                                enabled: pinStatus.configured
+                                onClicked: {
+                                    if (!SettingsForm.ClearLocalPin()) {
+                                        showErrorMessage('Failed to clear local PIN.');
+                                        return;
+                                    }
+                                    localPinTextField.text = '';
+                                    localPinPasswordTextField.text = '';
+                                    pinStatus.configured = SettingsForm.IsLocalPinEnabled();
+                                }
+                            }
                         }
                     }
                 }
