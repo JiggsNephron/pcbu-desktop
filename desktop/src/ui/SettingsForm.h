@@ -103,6 +103,11 @@ public:
   Q_INVOKABLE bool HasUDPDevices();
   Q_INVOKABLE void RemoveUDPDevices();
 
+  Q_INVOKABLE bool IsLocalPinEnabled();
+  Q_INVOKABLE QString GetLocalPinUser();
+  Q_INVOKABLE QString SetLocalPin(const QString &pin, const QString &password);
+  Q_INVOKABLE bool ClearLocalPin();
+
 public slots:
   void Show(QObject *viewLoader);
   void OnSaveSettingsClicked(QObject *viewLoader, QObject *window);

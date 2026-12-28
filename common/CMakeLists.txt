@@ -101,6 +101,8 @@ add_library(pcbu_common
         src/storage/AppSettings.h
         src/storage/LoggingSystem.cpp
         src/storage/LoggingSystem.h
+        src/storage/LocalPinStorage.cpp
+        src/storage/LocalPinStorage.h
         src/storage/PairedDevicesStorage.cpp
         src/storage/PairedDevicesStorage.h
         src/storage/PairingMethod.h

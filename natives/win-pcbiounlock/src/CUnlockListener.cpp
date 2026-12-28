@@ -5,6 +5,7 @@
 #include "helpers.h"
 #include "platform/NetworkHelper.h"
 #include "storage/AppSettings.h"
+#include "storage/LocalPinStorage.h"
 #include "utils/StringUtils.h"
 
 void CUnlockListener::Initialize(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, CSampleProvider *pCredentialProvider, CUnlockCredential *pCredential,
@@ -51,6 +52,25 @@ void GetAllKeyState(byte *keys, size_t len) {
   }
 }
 
+bool IsLocalPinPhoneTriggerKey(int vk) {
+  return vk == VK_RETURN || vk == VK_SPACE || vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN || vk == VK_LBUTTON ||
+         vk == VK_RBUTTON || vk == VK_MBUTTON || vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
+}
+
+bool HasLocalPinPhoneTrigger(const byte *keys, const byte *lastKeys) {
+  for(int i = 0; i < KEY_RANGE; i++) {
+    if(keys[i] == lastKeys[i])
+      continue;
+    if(keys[i] && IsLocalPinPhoneTriggerKey(i))
+      return true;
+  }
+  return false;
+}
+
+bool HasAnyKeyChange(const byte *keys, const byte *lastKeys) {
+  return memcmp(keys, lastKeys, KEY_RANGE) != 0;
+}
+
 void CUnlockListener::ListenThread() {
   // Init
   m_Credential->UpdateMessage(I18n::Get("initializing"));
@@ -91,7 +111,8 @@ void CUnlockListener::ListenThread() {
     // Unlock behavior
     if(!m_IgnoreWaitKeyPress) {
       const bool isUnlock = m_ProviderUsage == CPUS_UNLOCK_WORKSTATION || (m_ProviderUsage == CPUS_LOGON && isUserLoggedOn);
-      if(storage.winUnlockBehavior == "key_press"  || (storage.winUnlockBehavior == "key_press_lock_only" && isUnlock)) {
+      const bool hasLocalPin = LocalPinStorage::IsEnabledForUser(userDomainStr);
+      const auto waitForKeyPress = [this, hasLocalPin]() {
         Sleep(500);
         m_Credential->UpdateMessage(I18n::Get("wait_key_press"));
         byte lastKeys[KEY_RANGE];
@@ -99,10 +120,14 @@ void CUnlockListener::ListenThread() {
         while(m_IsRunning) {
           byte keys[KEY_RANGE];
           GetAllKeyState(keys, KEY_RANGE);
-          if(memcmp(keys, lastKeys, KEY_RANGE) != 0)
+          const bool shouldTrigger = hasLocalPin ? HasLocalPinPhoneTrigger(keys, lastKeys) : HasAnyKeyChange(keys, lastKeys);
+          if(shouldTrigger)
             break;
           Sleep(10);
         }
+      };
+      if(storage.winUnlockBehavior == "key_press" || (storage.winUnlockBehavior == "key_press_lock_only" && isUnlock)) {
+        waitForKeyPress();
       } else if(storage.winUnlockBehavior == "foreground_always" || (storage.winUnlockBehavior == "foreground_lock_only" && isUnlock)) {
         // HACK: Might not be 100% reliable
         DWORD currentProcessId = GetCurrentProcessId();

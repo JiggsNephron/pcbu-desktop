@@ -18,6 +18,7 @@ Form {
 
             // Common settings
             ColumnLayout {
+                Layout.minimumWidth: 365
                 Layout.alignment: Qt.AlignVCenter
                 spacing: 14
 
@@ -385,18 +386,96 @@ Form {
                 Layout.fillWidth: true
             }
 
-            // OS settings
-            GroupBox {
-                id: serviceGroup
-                Layout.preferredHeight: serviceSettingsLayout.implicitHeight + topPadding + bottomPadding
+            ColumnLayout {
+                Layout.preferredWidth: 440
                 Layout.alignment: Qt.AlignVCenter
-                title: '%1 %2'.arg(SettingsForm.GetOperatingSystem()).arg(QI18n.Get('service_settings'))
-                ColumnLayout {
-                    id: serviceSettingsLayout
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    spacing: 8
+                spacing: 14
+
+                // OS settings
+                GroupBox {
+                    id: serviceGroup
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: serviceSettingsLayout.implicitHeight + topPadding + bottomPadding
+                    title: '%1 %2'.arg(SettingsForm.GetOperatingSystem()).arg(QI18n.Get('service_settings'))
+                    ColumnLayout {
+                        id: serviceSettingsLayout
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        spacing: 8
+                    }
+                }
+
+                GroupBox {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: localPinLayout.implicitHeight + topPadding + bottomPadding
+                    visible: SettingsForm.GetOperatingSystem() === 'Windows'
+                    title: 'Local PIN fallback'
+                    ColumnLayout {
+                        id: localPinLayout
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        spacing: 8
+
+                        Label {
+                            property string localPinUser: SettingsForm.GetLocalPinUser()
+
+                            Layout.fillWidth: true
+                            text: SettingsForm.IsLocalPinEnabled() ? 'Enabled' : 'Disabled'
+                            ToolTip.text: localPinUser
+                            ToolTip.visible: SettingsForm.IsLocalPinEnabled() && hovered
+                        }
+
+                        TextField {
+                            id: localPinPasswordTextField
+                            Layout.fillWidth: true
+                            echoMode: TextField.Password
+                            placeholderText: 'Windows password'
+                        }
+
+                        TextField {
+                            id: localPinTextField
+                            Layout.fillWidth: true
+                            echoMode: TextField.Password
+                            validator: RegularExpressionValidator {
+                                regularExpression: /[0-9]{0,5}/
+                            }
+                            maximumLength: 5
+                            placeholderText: '5 digit PIN'
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                Layout.fillWidth: true
+                                text: 'Set PIN'
+                                onClicked: {
+                                    let errorMessage = SettingsForm.SetLocalPin(localPinTextField.text, localPinPasswordTextField.text);
+                                    if (errorMessage.length > 0) {
+                                        showErrorMessage(errorMessage);
+                                        return;
+                                    }
+                                    localPinTextField.text = '';
+                                    localPinPasswordTextField.text = '';
+                                    SettingsForm.Show(viewLoader);
+                                }
+                            }
+                            Button {
+                                Layout.fillWidth: true
+                                text: 'Clear PIN'
+                                onClicked: {
+                                    if (!SettingsForm.ClearLocalPin()) {
+                                        showErrorMessage('Failed to clear local PIN.');
+                                        return;
+                                    }
+                                    localPinTextField.text = '';
+                                    localPinPasswordTextField.text = '';
+                                    SettingsForm.Show(viewLoader);
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -13,10 +13,41 @@
 #include "CSampleProvider.h"
 #include "guid.h"
 #include "storage/AppSettings.h"
+#include "storage/LocalPinStorage.h"
 #include "utils/StringUtils.h"
 
 #include <ShlObj_core.h>
+#include <sstream>
 #include <unknwn.h>
+
+namespace {
+std::string GetQualifiedUserName(PCWSTR userName) {
+  return userName ? StringUtils::FromWideString(userName) : std::string();
+}
+
+bool HasLocalPin(PCWSTR userName) {
+  return LocalPinStorage::IsEnabledForUser(GetQualifiedUserName(userName));
+}
+
+std::string LocalPinMessage(const LocalPinUnlockResult &result) {
+  switch(result.result) {
+    case LocalPinResult::INVALID_PIN: {
+      std::ostringstream stream;
+      stream << "Incorrect PIN (" << result.failedAttempts << "/5)";
+      return stream.str();
+    }
+    case LocalPinResult::LOCKED: {
+      std::ostringstream stream;
+      stream << "Local PIN locked. Try again in " << result.lockSecondsRemaining << "s.";
+      return stream.str();
+    }
+    case LocalPinResult::STORAGE_ERROR:
+      return "Local PIN error";
+    default:
+      return I18n::Get("unlock_success");
+  }
+}
+}
 
 CUnlockCredential::CUnlockCredential()
     : _cRef(1), _pCredProvCredentialEvents(nullptr), _pszUserSid(nullptr), _pszQualifiedUserName(nullptr), _fIsLocalUser(false), _fChecked(false),
@@ -225,10 +256,12 @@ HRESULT CUnlockCredential::GetFieldState(DWORD dwFieldID, _Out_ CREDENTIAL_PROVI
       std::lock_guard<std::mutex> lock(_mutex);
       unlockState = _unlockResult.state;
     }
+    const auto hasLocalPin = HasLocalPin(_pszQualifiedUserName);
     auto hideUsername = dwFieldID == SFI_USERNAME && _cpus != CPUS_CREDUI;
-    auto hidePasswordField = dwFieldID == SFI_PASSWORD && AppSettings::Get().winHidePasswordField;
+    auto hidePasswordField = dwFieldID == SFI_PASSWORD && !hasLocalPin;
+    auto hideSubmitButton = dwFieldID == SFI_SUBMIT_BUTTON && !hasLocalPin;
     auto hideRetryButton = dwFieldID == SFI_RETRY_BUTTON && (unlockState == UnlockState::UNKNOWN || unlockState == UnlockState::SUCCESS);
-    if(hideUsername || hidePasswordField || hideRetryButton)
+    if(hideUsername || hidePasswordField || hideSubmitButton || hideRetryButton)
     {
       *pcpfs = CPFS_HIDDEN;
       *pcpfis = CPFIS_NONE;
@@ -321,10 +354,44 @@ HRESULT CUnlockCredential::SetStringValue(DWORD dwFieldID, _In_ PCWSTR pwz) {
   // Validate parameters.
   if(dwFieldID < ARRAYSIZE(_rgCredProvFieldDescriptors) &&
      (CPFT_EDIT_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft || CPFT_PASSWORD_TEXT == _rgCredProvFieldDescriptors[dwFieldID].cpft)) {
-    std::lock_guard<std::mutex> lock(_mutex);
-    PWSTR *ppwszStored = &_rgFieldStrings[dwFieldID];
-    CoTaskMemFree(*ppwszStored);
-    hr = SHStrDupW(pwz, ppwszStored);
+    const auto userName = GetQualifiedUserName(_pszQualifiedUserName);
+    const auto entered = pwz ? std::wstring(pwz) : std::wstring();
+    bool shouldUpdateCreds = false;
+    bool shouldClearPasswordField = false;
+    std::string message{};
+
+    {
+      std::lock_guard<std::mutex> lock(_mutex);
+      PWSTR *ppwszStored = &_rgFieldStrings[dwFieldID];
+      CoTaskMemFree(*ppwszStored);
+      hr = SHStrDupW(pwz, ppwszStored);
+
+      if(SUCCEEDED(hr) && dwFieldID == SFI_PASSWORD && LocalPinStorage::IsEnabledForUser(userName) &&
+         entered.size() >= LocalPinStorage::PIN_LENGTH) {
+        const auto pin = StringUtils::FromWideString(entered.substr(0, LocalPinStorage::PIN_LENGTH));
+        const auto pinResult = LocalPinStorage::TryUnlock(userName, pin);
+        if(pinResult.result == LocalPinResult::SUCCESS) {
+          _unlockResult = UnlockResult(UnlockState::SUCCESS);
+          _unlockResult.password = pinResult.password;
+          message = I18n::Get("unlock_success");
+          shouldUpdateCreds = true;
+        } else {
+          message = LocalPinMessage(pinResult);
+        }
+
+        shouldClearPasswordField = true;
+        SecureZeroMemory(*ppwszStored, wcslen(*ppwszStored) * sizeof(**ppwszStored));
+        CoTaskMemFree(*ppwszStored);
+        hr = SHStrDupW(L"", ppwszStored);
+      }
+    }
+
+    if(!message.empty())
+      UpdateMessage(message);
+    if(shouldClearPasswordField && _pCredProvCredentialEvents)
+      _pCredProvCredentialEvents->SetFieldString(this, SFI_PASSWORD, L"");
+    if(shouldUpdateCreds && _pCredentialProvider)
+      _pCredentialProvider->UpdateCredsStatus();
   } else {
     hr = E_INVALIDARG;
   }
@@ -412,7 +479,7 @@ HRESULT CUnlockCredential::GetSerialization(_Out_ CREDENTIAL_PROVIDER_GET_SERIAL
     if(_unlockResult.state == UnlockState::SUCCESS) {
       pwd = StringUtils::ToWideString(_unlockResult.password);
       _unlockResult.state = UnlockState::UNKNOWN;
-    } else if(_rgFieldStrings[SFI_PASSWORD] && lstrlenW(_rgFieldStrings[SFI_PASSWORD]) >= 1) {
+    } else if(!HasLocalPin(_pszQualifiedUserName) && _rgFieldStrings[SFI_PASSWORD] && lstrlenW(_rgFieldStrings[SFI_PASSWORD]) >= 1) {
       pwd = std::wstring(_rgFieldStrings[SFI_PASSWORD]);
     } else {
       return E_ABORT;
